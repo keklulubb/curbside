@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   const query = parseStopsInput({ ...input, lat: place.lat, lon: place.lon });
   if (typeof query === "string") return Response.json({ error: query }, { status: 400 });
 
-  const stops = await checkStops(query, request);
+  const stops = await checkStops(query, request, address);
   return Response.json({
     reply_text: replyText(address, stops),
     address: { display_name: place.display_name, lat: place.lat, lon: place.lon },

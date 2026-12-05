@@ -58,7 +58,7 @@ export function parseStopsInput(input: unknown): StopsQuery | string {
 }
 
 /** Fetches and evaluates the meters for a query; never throws (errors become coverage "error"). */
-export async function checkStops(query: StopsQuery, request: Request): Promise<StopsResponse> {
+export async function checkStops(query: StopsQuery, request: Request, addr?: string): Promise<StopsResponse> {
   // Streets and landmarks are optional: Overpass first, then Nominatim, else the plain wording.
   const area = fetchArea(query.lat, query.lon).catch((err) => {
     console.error("[streets] overpass failed:", err instanceof Error ? err.message : err);
@@ -81,7 +81,8 @@ export async function checkStops(query: StopsQuery, request: Request): Promise<S
         : `parking meter lookup failed: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  return { ...result, map_link: `${requestOrigin(request)}/map?${mapQueryString(query)}` };
+  const addrParam = addr ? `&addr=${encodeURIComponent(addr)}` : "";
+  return { ...result, map_link: `${requestOrigin(request)}/map?${mapQueryString(query)}${addrParam}` };
 }
 
 /** Without Overpass data, reverse-geocodes only the spots reply_text names (best, backup, avoid). */
