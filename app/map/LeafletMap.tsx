@@ -55,8 +55,16 @@ function makeAccessible(e: LeafletEvent, label: string) {
       ev.preventDefault();
       openedByKeyboard = true;
       layer.openPopup();
-      // Move focus into the popup (close button first, then its links); Escape closes it.
-      layer.getPopup()?.getElement()?.querySelector<HTMLElement>("a, button")?.focus();
+      const popupEl = layer.getPopup()?.getElement();
+      if (!popupEl) return;
+      popupEl.onkeydown = (pe) => {
+        if (pe.key === "Escape") layer.closePopup();
+      };
+      const content = popupEl.querySelector<HTMLElement>(".leaflet-popup-content");
+      if (content) {
+        content.tabIndex = -1;
+        content.focus();
+      }
     }
   });
   layer.on("popupclose", () => {
