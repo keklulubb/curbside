@@ -7,7 +7,7 @@ function first(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** Reads /map?lat=..&lon=..&decal=1|0&day=..&time=..&stop=..; day/time default to now in Vancouver. */
+/** Reads /map?lat=..&lon=..&decal=1|0&day=..&time=..&in=..&stop=..; day/time default to now (+in minutes) in Vancouver. */
 export async function resolveMapQuery(params: MapSearchParams): Promise<StopsQuery | null> {
   const lat = Number(first(params.lat));
   const lon = Number(first(params.lon));
@@ -21,7 +21,9 @@ export async function resolveMapQuery(params: MapSearchParams): Promise<StopsQue
   let time = timeParam && parseClock(timeParam) !== null ? timeParam.padStart(5, "0") : undefined;
   if (!day || !time) {
     await io();
-    const now = vancouverNow();
+    // in=30: minutes from when the page is opened, so a time chip tapped later still means "in 30 min".
+    const inParam = Number(first(params.in));
+    const now = Number.isFinite(inParam) && inParam > 0 && inParam <= 1440 ? vancouverIn(inParam) : vancouverNow();
     day ??= now.day;
     time ??= now.time;
   }
@@ -37,6 +39,6 @@ export function readAddr(params: MapSearchParams): string | null {
 }
 
 /** Vancouver day and time `minutes` from now (call after `io()`). */
-export function vancouverIn(minutes: number): CheckedAt {
+function vancouverIn(minutes: number): CheckedAt {
   return vancouverNow(new Date(Date.now() + minutes * 60_000));
 }

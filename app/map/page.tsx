@@ -18,7 +18,7 @@ import {
 } from "@/lib/stops";
 import { fetchArea } from "@/lib/streets";
 import MeterMap, { type ListedSpot } from "./MeterMap";
-import { type MapSearchParams, readAddr, resolveMapQuery, vancouverIn } from "./query";
+import { type MapSearchParams, readAddr, resolveMapQuery } from "./query";
 import { clock12, spotKind, spotPlace, spotTerms } from "./spot";
 import { STATUS_ORDER, STATUS_STYLE } from "./status";
 import { buildStretches, type Stretch } from "./stretches";
@@ -167,16 +167,23 @@ function Header({
 }
 
 function TimeChips({ query, addr, params }: { query: StopsQuery; addr: string | null; params: MapSearchParams }) {
-  const chips: { label: string; when: CheckedAt | null }[] = [
+  type When = CheckedAt | { in: number } | null;
+  const chips: { label: string; when: When }[] = [
     { label: "Now", when: null },
-    { label: "+30 min", when: vancouverIn(30) },
-    { label: "+1 hr", when: vancouverIn(60) },
+    { label: "+30 min", when: { in: 30 } },
+    { label: "+1 hr", when: { in: 60 } },
     { label: "Mon 4:30pm", when: { day: "Mon", time: "16:30" } },
   ];
-  const isNow = !params.day && !params.time;
-  const href = (when: CheckedAt | null) => {
+  const isNow = !params.day && !params.time && !params.in;
+  const isActive = (when: When) => {
+    if (!when) return isNow;
+    if ("in" in when) return !params.day && !params.time && params.in === String(when.in);
+    return !isNow && when.day === query.day && when.time === query.time;
+  };
+  const href = (when: When) => {
     const p = new URLSearchParams({ lat: String(query.lat), lon: String(query.lon), decal: query.hasCommercialDecal ? "1" : "0" });
-    if (when) {
+    if (when && "in" in when) p.set("in", String(when.in));
+    else if (when) {
       p.set("day", when.day);
       p.set("time", when.time);
     }
@@ -187,7 +194,7 @@ function TimeChips({ query, addr, params }: { query: StopsQuery; addr: string | 
   return (
     <nav className="flex gap-1.5 overflow-x-auto px-3 pb-3" aria-label="Check another time">
       {chips.map(({ label, when }) => {
-        const active = when ? !isNow && when.day === query.day && when.time === query.time : isNow;
+        const active = isActive(when);
         return (
           <Link
             key={label}
