@@ -11,7 +11,7 @@ function first(value: string | string[] | undefined): string | undefined {
 export async function resolveMapQuery(params: MapSearchParams): Promise<StopsQuery | null> {
   const lat = Number(first(params.lat));
   const lon = Number(first(params.lon));
-  if (!first(params.lat) || !first(params.lon) || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+  if (!first(params.lat) || !first(params.lon) || !(Math.abs(lat) <= 85) || !(Math.abs(lon) <= 180)) {
     return null;
   }
 
