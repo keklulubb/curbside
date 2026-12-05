@@ -48,12 +48,20 @@ function makeAccessible(e: LeafletEvent, label: string) {
   el.setAttribute("tabindex", "0");
   el.setAttribute("role", "button");
   el.setAttribute("aria-label", label);
+  let openedByKeyboard = false;
   el.addEventListener("keydown", (ev) => {
     const key = (ev as KeyboardEvent).key;
     if (key === "Enter" || key === " ") {
       ev.preventDefault();
+      openedByKeyboard = true;
       layer.openPopup();
+      // Move focus into the popup (close button first, then its links); Escape closes it.
+      layer.getPopup()?.getElement()?.querySelector<HTMLElement>("a, button")?.focus();
     }
+  });
+  layer.on("popupclose", () => {
+    if (openedByKeyboard) el.focus();
+    openedByKeyboard = false;
   });
 }
 
