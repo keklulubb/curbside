@@ -80,16 +80,16 @@ function onStreet(o: StopOption): string {
   return [o.street && `on ${o.street}`, o.landmark && `in front of ${o.landmark}`].filter(Boolean).join(", ");
 }
 
-/** For the avoid line: "in front of Herschel Supply", else "on Water St", else "44 m away". */
+/** For the avoid line: "in front of Herschel Supply", else "on Water St, 44 m away", else "44 m away". */
 function where(o: StopOption): string {
   if (o.landmark) return o.street && o.landmark.endsWith(` ${o.street}`) ? `at ${o.landmark}` : `in front of ${o.landmark}`;
-  return o.street ? `on ${o.street}` : `${o.distance_m} m away`;
+  return o.street ? `on ${o.street}, ${o.distance_m} m away` : `${o.distance_m} m away`;
 }
 
 function bestText(o: StopOption): string {
   const at = onStreet(o);
   const pay = o.pay_by_phone ? `PayByPhone ${o.pay_by_phone}` : null;
-  const note = o.note ? ` ${o.note[0].toUpperCase()}${o.note.slice(1)}.` : "";
+  const note = noteText(o);
   if (o.status === "ok_with_decal") {
     const details = [o.rate && shortRate(o.rate), pay].filter(Boolean).join(", ");
     return `the commercial loading zone ${at ? `${at}, ` : ""}${o.distance_m} m away. With your decal you can stop there for up to ${o.max_stop_minutes} min${details ? ` (${details})` : ""}.${note}`;
@@ -105,7 +105,12 @@ function backupText(o: StopOption): string {
   }
   const at = onStreet(o).replace(/^on /, "");
   const details = [o.rate && shortRate(o.rate), o.time_limit && shortLimit(o.time_limit)].filter(Boolean).join(", ");
-  return `${at ? `${at}, ` : "a metered spot "}${o.distance_m} m away${details ? ` (${details})` : ""}.`;
+  return `${at ? `${at}, ` : "a metered spot "}${o.distance_m} m away${details ? ` (${details})` : ""}.${noteText(o)}`;
+}
+
+/** " Meter hours may not apply, check the meter." or "" */
+function noteText(o: StopOption): string {
+  return o.note ? ` ${o.note[0].toUpperCase()}${o.note.slice(1)}.` : "";
 }
 
 /** "$4.00/hr" -> "$4/hr" */
