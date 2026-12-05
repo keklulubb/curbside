@@ -30,6 +30,12 @@ export async function POST(request: Request) {
     return Response.json({ reply_text: GEOCODE_FAILED_REPLY, error: "geocode_failed" });
   }
   if (!place) return Response.json({ reply_text: NOT_FOUND_REPLY, error: "not_found" });
+  if (!place.house_number) {
+    return Response.json({
+      reply_text: `I found ${place.street} but not that number. Can you check the number or send the nearest cross street?`,
+      error: "street_only",
+    });
+  }
 
   const query = parseStopsInput({ ...input, lat: place.lat, lon: place.lon });
   if (typeof query === "string") return Response.json({ error: query }, { status: 400 });
