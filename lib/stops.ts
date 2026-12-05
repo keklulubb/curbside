@@ -42,7 +42,7 @@ export interface CheckedAt {
   time: string;
 }
 
-export type StopsResponse =
+export type StopsResponse = (
   | {
       coverage: "metered_data";
       checked_at: CheckedAt;
@@ -51,7 +51,8 @@ export type StopsResponse =
       unclear_count: number;
     }
   | { coverage: "no_data" }
-  | { coverage: "error"; message: string };
+  | { coverage: "error"; message: string }
+) & { map_link?: string };
 
 const METERS_URL =
   "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/parking-meters/records";
@@ -298,6 +299,21 @@ function evaluateRestrictions(
   );
 }
 
+export const DEFAULT_STOP_MINUTES = 5;
+
+/** Query string for the /map page that shows the same check. */
+export function mapQueryString(q: StopsQuery): string {
+  const params = new URLSearchParams({
+    lat: String(q.lat),
+    lon: String(q.lon),
+    decal: q.hasCommercialDecal ? "1" : "0",
+    day: q.day,
+    time: q.time,
+  });
+  if (q.stopMinutes !== DEFAULT_STOP_MINUTES) params.set("stop", String(q.stopMinutes));
+  return params.toString().replace(/%3A/g, ":");
+}
+
 export interface StopsQuery {
   lat: number;
   lon: number;
@@ -307,12 +323,20 @@ export interface StopsQuery {
   hasCommercialDecal: boolean;
 }
 
-export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
+export interface EvaluatedMeter {
+  meter_id: string;
+  lat: number;
+  lon: number;
+  option: StopOption;
+}
+
+/** Every in-service "Any Vehicle" meter with its status, nearest first. */
+export function evaluateAllMeters(meters: Meter[], q: StopsQuery): EvaluatedMeter[] {
   const day = DAYS.indexOf(q.day);
   const minute = parseClock(q.time);
   if (day === -1 || minute === null) throw new Error(`invalid day/time ${q.day} ${q.time}`);
 
-  const evaluated: { option: StopOption; lat: number; lon: number }[] = [];
+  const evaluated: EvaluatedMeter[] = [];
   for (const meter of meters) {
     if (meter.service_status !== "In Service") continue;
     if (meter.vehicle_type !== "Any Vehicle") continue;
@@ -362,13 +386,17 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
           ? null
           : String(meter.mobile_payment_number),
     };
-    evaluated.push({ option, lat: point.lat, lon: point.lon });
+    evaluated.push({ meter_id: meter.meter_id, lat: point.lat, lon: point.lon, option });
   }
-  evaluated.sort((a, b) => a.option.distance_m - b.option.distance_m);
+  return evaluated.sort((a, b) => a.option.distance_m - b.option.distance_m);
+}
+
+export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
+  const evaluated = evaluateAllMeters(meters, q);
 
   // Twin meters share a spot; never return the same place twice across options and avoid.
-  const picked: (typeof evaluated)[number][] = [];
-  const isNewSpot = (e: (typeof evaluated)[number]) =>
+  const picked: EvaluatedMeter[] = [];
+  const isNewSpot = (e: EvaluatedMeter) =>
     picked.every((p) => haversineMeters(p.lat, p.lon, e.lat, e.lon) > SAME_SPOT_M);
   for (const e of evaluated) {
     if (picked.length >= MAX_OPTIONS) break;
