@@ -17,6 +17,11 @@ let lastRequestAt = 0;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Call when another Nominatim request (e.g. the address search) starts, so reverse lookups keep the 1 s gap. */
+export function noteNominatimRequest(): void {
+  lastRequestAt = Math.max(lastRequestAt, Date.now());
+}
+
 /** Street and landmark at a spot from Nominatim; null when the lookup fails. */
 export function reverseSpot(lat: number, lon: number): Promise<SpotLocation | null> {
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}`;
