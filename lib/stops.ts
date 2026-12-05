@@ -106,8 +106,10 @@ export function parseClock(text: string): number | null {
   return h * 60 + min;
 }
 
-/** Parses "7:00am" / "7am" / "12:30pm" into minutes after midnight. */
+/** Parses "7:00am" / "7am" / "12:30pm" / "Noon" / "Midnight" into minutes after midnight. */
 function parseTimeOfDay(text: string): number | null {
+  if (/^noon$/i.test(text.trim())) return 720;
+  if (/^midnight$/i.test(text.trim())) return 0;
   const m = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?$/i.exec(text.trim());
   if (!m) return null;
   const h = Number(m[1]);
