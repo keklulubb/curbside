@@ -1,5 +1,8 @@
 import { type Area, locateSpot, type SpotLocation } from "@/lib/streets";
 
+/** Looks up the street and landmark at a spot; null when unknown. */
+export type SpotLocator = (lat: number, lon: number) => SpotLocation | null;
+
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 export type Day = (typeof DAYS)[number];
 
@@ -470,8 +473,9 @@ export function evaluateAllMeters(meters: Meter[], q: StopsQuery): EvaluatedMete
 }
 
 /** Adds street/landmark and leads the summary with them; keeps the plain summary when nothing is found. */
-function withLocation(e: EvaluatedMeter, area: Area | null | undefined): StopOption {
-  const loc = area ? locateSpot(area, e.lat, e.lon) : { street: null, landmark: null, landmarkIsAddressOnStreet: false };
+function withLocation(e: EvaluatedMeter, where: Area | SpotLocator | null | undefined): StopOption {
+  const found = typeof where === "function" ? where(e.lat, e.lon) : where ? locateSpot(where, e.lat, e.lon) : null;
+  const loc = found ?? { street: null, landmark: null, landmarkIsAddressOnStreet: false };
   const phrase = locationPhrase(loc);
   const { summary, ...details } = e.option;
   return {
@@ -482,8 +486,11 @@ function withLocation(e: EvaluatedMeter, area: Area | null | undefined): StopOpt
   };
 }
 
-/** `area` (streets and places from Overpass) is optional; without it summaries keep the plain wording. */
-export function evaluateMeters(meters: Meter[], q: StopsQuery, area?: Area | null): StopsResponse {
+/**
+ * `where` (streets and places from Overpass, or a locator called for each option then the avoid spot) is optional;
+ * without it summaries keep the plain wording.
+ */
+export function evaluateMeters(meters: Meter[], q: StopsQuery, where?: Area | SpotLocator | null): StopsResponse {
   const evaluated = evaluateAllMeters(meters, q);
 
   // Twin meters share a spot; never return the same place twice across options and avoid.
@@ -497,14 +504,14 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery, area?: Area | nul
     }
   }
   const avoid = evaluated.find((e) => e.option.status === "avoid" && isNewSpot(e));
-  const options = picked.map((e) => withLocation(e, area));
+  const options = picked.map((e) => withLocation(e, where));
 
   return {
     coverage: "metered_data",
     headline: stopsHeadline(options),
     checked_at: { day: q.day, time: q.time },
     options,
-    avoid: avoid ? withLocation(avoid, area) : null,
+    avoid: avoid ? withLocation(avoid, where) : null,
     unclear_count: evaluated.filter((e) => e.option.status === "unclear").length,
   };
 }

@@ -22,9 +22,9 @@ export interface Area {
 }
 
 const OVERPASS_URL = process.env.OVERPASS_URL ?? "https://overpass-api.de/api/interpreter";
-const USER_AGENT = "curbside-map/1.0 (+https://github.com/keklulubb/curbside)";
+export const USER_AGENT = "curbside-map/1.0 (+https://github.com/keklulubb/curbside)";
 const STREETS_RADIUS_M = 200;
-const FETCH_TIMEOUT_MS = 8000;
+const FETCH_TIMEOUT_MS = 3000;
 const CACHE_TTL_MS = 6 * 3600 * 1000;
 const CACHE_MAX_ENTRIES = 500;
 // Roads cars park on; skips paths, alleys/parking aisles (service) and non-built ways.
@@ -46,7 +46,7 @@ type OverpassElement = {
 async function queryOverpass(lat: number, lon: number): Promise<Area> {
   const around = `(around:${STREETS_RADIUS_M},${lat},${lon})`;
   const query = [
-    "[out:json][timeout:8];",
+    "[out:json][timeout:3];",
     `way${around}[highway][highway!~"^(${NOT_STREETS})$"];out tags geom;`,
     `nwr${around}[name][~"^(shop|amenity|tourism|office)$"~"."];out tags center;`,
     `nwr${around}["addr:housenumber"];out tags center;`,
