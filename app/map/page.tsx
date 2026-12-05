@@ -1,25 +1,39 @@
 import type { Metadata, Viewport } from "next";
-import { io } from "next/cache";
+import { headers } from "next/headers";
 import { Suspense } from "react";
 import {
-  DAYS,
   type Day,
-  DEFAULT_STOP_MINUTES,
   type EvaluatedMeter,
   evaluateAllMeters,
   fetchMeters,
   MAX_METERS_LIMIT,
-  parseClock,
+  mapQueryString,
   type StopStatus,
-  vancouverNow,
 } from "@/lib/stops";
 import MeterMap from "./MeterMap";
+import { type MapSearchParams, resolveMapQuery } from "./query";
 import { STATUS_ORDER, STATUS_STYLE } from "./status";
 
-export const metadata: Metadata = { title: "Where can I stop?" };
+const TITLE = "Where can I stop?";
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#ffffff" };
 
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+type SearchParams = Promise<MapSearchParams>;
+
+export async function generateMetadata({ searchParams }: { searchParams: SearchParams }): Promise<Metadata> {
+  const query = await resolveMapQuery(await searchParams);
+  if (!query) return { title: TITLE };
+  const h = await headers();
+  const host = (h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000").split(",")[0].trim();
+  const proto = h.get("x-forwarded-proto")?.split(",")[0].trim() ?? (host.startsWith("localhost") ? "http" : "https");
+  const image = `${proto}://${host}/map/preview?${mapQueryString(query)}`;
+  const description = `Parking meters near your stop, ${query.day} ${query.time}, commercial decal: ${query.hasCommercialDecal ? "yes" : "no"}.`;
+  return {
+    title: TITLE,
+    description,
+    openGraph: { title: TITLE, description, images: [{ url: image, width: 1200, height: 630, alt: TITLE }] },
+    twitter: { card: "summary_large_image", title: TITLE, description, images: [image] },
+  };
+}
 
 export default function MapPage({ searchParams }: { searchParams: SearchParams }) {
   return (
@@ -31,15 +45,9 @@ export default function MapPage({ searchParams }: { searchParams: SearchParams }
   );
 }
 
-function first(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
-}
-
 async function MapContent({ searchParams }: { searchParams: SearchParams }) {
-  const params = await searchParams;
-  const lat = Number(first(params.lat));
-  const lon = Number(first(params.lon));
-  if (!first(params.lat) || !first(params.lon) || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+  const query = await resolveMapQuery(await searchParams);
+  if (!query) {
     return (
       <>
         <Header />
@@ -47,26 +55,13 @@ async function MapContent({ searchParams }: { searchParams: SearchParams }) {
       </>
     );
   }
-
-  const dayParam = first(params.day);
-  const timeParam = first(params.time)?.trim();
-  let day = DAYS.includes(dayParam as Day) ? (dayParam as Day) : undefined;
-  let time = timeParam && parseClock(timeParam) !== null ? timeParam.padStart(5, "0") : undefined;
-  if (!day || !time) {
-    await io();
-    const now = vancouverNow();
-    day ??= now.day;
-    time ??= now.time;
-  }
-  const stopParam = Number(first(params.stop));
-  const stopMinutes = Number.isFinite(stopParam) && stopParam >= 0 ? stopParam : DEFAULT_STOP_MINUTES;
-  const decal = first(params.decal) === "1";
+  const { lat, lon, day, time, hasCommercialDecal: decal } = query;
 
   let meters: EvaluatedMeter[] = [];
   let problem: string | null = null;
   try {
     const raw = await fetchMeters(lat, lon, MAX_METERS_LIMIT);
-    meters = evaluateAllMeters(raw, { lat, lon, day, time, stopMinutes, hasCommercialDecal: decal });
+    meters = evaluateAllMeters(raw, query);
     if (meters.length === 0) problem = "No metered parking data near here. Check the signs.";
   } catch {
     problem = "Couldn't load parking data right now. Check the signs.";
