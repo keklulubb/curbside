@@ -1,3 +1,5 @@
+import { noteNominatimRequest } from "@/lib/reverse";
+
 export interface Place {
   lat: number;
   lon: number;
@@ -15,6 +17,7 @@ export async function geocode(address: string, signal?: AbortSignal): Promise<Pl
   const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(address + ", Vancouver, BC")}&format=json&limit=1&countrycodes=ca&addressdetails=1`;
   console.log(url);
 
+  noteNominatimRequest();
   const res = await fetch(url, { headers: { "User-Agent": "curbside-hackathon/0.1" }, signal });
   const results = await res.json();
   if (results.length === 0) return null;

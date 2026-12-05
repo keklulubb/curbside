@@ -103,7 +103,7 @@ function backupText(o: StopOption): string {
     const at = onStreet(o);
     return `the commercial loading zone ${at ? `${at}, ` : ""}${o.distance_m} m away (with your decal, up to ${o.max_stop_minutes} min).`;
   }
-  const at = onStreet(o).replace(/^on /, "");
+  const at = onStreet(o).replace(/^(on|at) /, "");
   const details = [o.rate && shortRate(o.rate), o.time_limit && shortLimit(o.time_limit)].filter(Boolean).join(", ");
   return `${at ? `${at}, ` : "a metered spot "}${o.distance_m} m away${details ? ` (${details})` : ""}.${noteText(o)}`;
 }
