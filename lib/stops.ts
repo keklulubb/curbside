@@ -27,6 +27,7 @@ export interface Meter {
 
 export interface StopOption {
   status: StopStatus;
+  summary: string;
   reason: string;
   note?: string;
   rate: string | null;
@@ -45,14 +46,18 @@ export interface CheckedAt {
 export type StopsResponse = (
   | {
       coverage: "metered_data";
+      headline: string;
       checked_at: CheckedAt;
       options: StopOption[];
       avoid: StopOption | null;
       unclear_count: number;
     }
-  | { coverage: "no_data" }
-  | { coverage: "error"; message: string }
+  | { coverage: "no_data"; headline: string }
+  | { coverage: "error"; headline: string; message: string }
 ) & { map_link?: string };
+
+export const NO_DATA_HEADLINE = "No city data for this street. Check the sign before you stop.";
+
 
 const METERS_URL =
   "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/parking-meters/records";
@@ -232,6 +237,8 @@ interface Finding {
   status: StopStatus;
   reason: string;
   max_stop_minutes?: number;
+  /** The posted sign, for summaries: e.g. PASSENGER ZONE / 7 Days a Week / Anytime. */
+  sign?: { zone: string; days: string; time: string };
 }
 
 const SEVERITY: Record<StopStatus, number> = { ok: 0, ok_with_decal: 1, unclear: 2, avoid: 3 };
@@ -279,6 +286,7 @@ function evaluateRestrictions(
               status: "ok_with_decal",
               reason: `commercial loading zone ${rawDays} ${rawTime}`,
               max_stop_minutes: CVLZ_MAX_STOP_MINUTES,
+              sign: { zone, days: rawDays!, time: rawTime! },
             }
           : {
               status: "avoid",
@@ -288,7 +296,11 @@ function evaluateRestrictions(
     } else if (upper === "LOADING ZONE") {
       findings.push({ status: "unclear", reason: "loading zone, check the sign" });
     } else {
-      findings.push({ status: "avoid", reason: `${zone} ${rawDays} ${rawTime}` });
+      findings.push({
+        status: "avoid",
+        reason: `${zone} ${rawDays} ${rawTime}`,
+        sign: { zone, days: rawDays!, time: rawTime! },
+      });
     }
   }
 
@@ -297,6 +309,55 @@ function evaluateRestrictions(
     (worst, f) => (!worst || SEVERITY[f.status] > SEVERITY[worst.status] ? f : worst),
     null,
   );
+}
+
+/** "7:00am to 6:00pm" -> "7am-6pm", "Anytime" -> "anytime". */
+function shortTime(text: string): string {
+  return text
+    .trim()
+    .replace(/:00\s*([ap]m)/gi, "$1")
+    .replace(/\s+to\s+/i, "-")
+    .replace(/^any\s*time$/i, "anytime");
+}
+
+function limitText(limit: string): string {
+  return /^no time limit$/i.test(limit.trim()) ? "no time limit" : `${limit} limit`;
+}
+
+function optionSummary(o: Omit<StopOption, "summary">, sign?: Finding["sign"]): string {
+  const pay = o.pay_by_phone ? ` PayByPhone ${o.pay_by_phone}.` : "";
+  const note = o.note ? ` Note: ${o.note}.` : "";
+  switch (o.status) {
+    case "ok_with_decal": {
+      const when = sign ? ` (${sign.days} ${shortTime(sign.time)})` : "";
+      const tail = [o.rate, o.pay_by_phone && `PayByPhone ${o.pay_by_phone}`].filter(Boolean).join(", ");
+      return `Commercial loading zone, ${o.distance_m} m: OK with your decal for up to ${o.max_stop_minutes} min${when}.${tail ? ` ${tail}.` : ""}`;
+    }
+    case "ok": {
+      const details = [o.rate, o.time_limit && limitText(o.time_limit)].filter(Boolean).join(", ");
+      return `Metered spot, ${o.distance_m} m${details ? `: ${details}` : ""}.${pay}${note}`;
+    }
+    case "avoid": {
+      const why = sign
+        ? `${sign.zone.toLowerCase()} (${sign.days.toLowerCase()}, ${shortTime(sign.time)})`
+        : o.reason;
+      return `Avoid the spot ${o.distance_m} m away: ${why}.`;
+    }
+    case "unclear":
+      return `Unclear, ${o.distance_m} m: ${o.reason}.`;
+  }
+}
+
+function stopsHeadline(options: StopOption[]): string {
+  if (options.length === 0) return "No legal metered spots nearby right now. Check the sign before you stop.";
+  const farthest = Math.max(...options.map((o) => o.distance_m));
+  const best = options[0];
+  const bestText =
+    best.status === "ok_with_decal"
+      ? `commercial loading zone ${best.distance_m} m away (decal, up to ${best.max_stop_minutes} min)`
+      : `metered spot ${best.distance_m} m away (${[best.rate, best.time_limit && limitText(best.time_limit)].filter(Boolean).join(", ")})`;
+  const spots = options.length === 1 ? "1 legal spot" : `${options.length} legal spots`;
+  return `${spots} within ${farthest} m. Best: ${bestText}.`;
 }
 
 export const DEFAULT_STOP_MINUTES = 5;
@@ -372,7 +433,7 @@ export function evaluateAllMeters(meters: Meter[], q: StopsQuery): EvaluatedMete
       }
     }
 
-    const option: StopOption = {
+    const details: Omit<StopOption, "summary"> = {
       status: finding.status,
       reason: finding.reason,
       ...(notes.length ? { note: notes.join("; ") } : {}),
@@ -380,12 +441,14 @@ export function evaluateAllMeters(meters: Meter[], q: StopsQuery): EvaluatedMete
       time_limit: period.time_limit,
       ...(finding.max_stop_minutes !== undefined ? { max_stop_minutes: finding.max_stop_minutes } : {}),
       distance_m: Math.round(haversineMeters(q.lat, q.lon, point.lat, point.lon)),
-      maps_link: `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lon}`,
+      maps_link: `https://maps.apple.com/?ll=${point.lat},${point.lon}&q=Stop%20here`,
       pay_by_phone:
         meter.mobile_payment_number === null || meter.mobile_payment_number === undefined
           ? null
           : String(meter.mobile_payment_number),
     };
+    const { status, ...rest } = details;
+    const option: StopOption = { status, summary: optionSummary(details, finding.sign), ...rest };
     evaluated.push({ meter_id: meter.meter_id, lat: point.lat, lon: point.lon, option });
   }
   return evaluated.sort((a, b) => a.option.distance_m - b.option.distance_m);
@@ -408,6 +471,7 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
 
   return {
     coverage: "metered_data",
+    headline: stopsHeadline(picked.map((e) => e.option)),
     checked_at: { day: q.day, time: q.time },
     options: picked.map((e) => e.option),
     avoid: avoid?.option ?? null,

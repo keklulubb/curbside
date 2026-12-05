@@ -10,6 +10,7 @@ import {
   evaluateMeters,
   fetchMeters,
   mapQueryString,
+  NO_DATA_HEADLINE,
   parseClock,
   type StopsQuery,
   type StopsResponse,
@@ -70,11 +71,15 @@ export async function POST(request: Request) {
   let result: StopsResponse;
   try {
     const meters = await fetchMeters(lat, lon);
-    result = meters.length === 0 ? { coverage: "no_data" } : evaluateMeters(meters, query);
+    result =
+      meters.length === 0
+        ? { coverage: "no_data", headline: NO_DATA_HEADLINE }
+        : evaluateMeters(meters, query);
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     result = {
       coverage: "error",
+      headline: NO_DATA_HEADLINE,
       message: timedOut
         ? "parking meter API timed out"
         : `parking meter lookup failed: ${err instanceof Error ? err.message : String(err)}`,
