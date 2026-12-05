@@ -2,13 +2,16 @@
 
 import "leaflet/dist/leaflet.css";
 import L, { type LeafletEvent } from "leaflet";
-import { CircleMarker, MapContainer, Marker, Popup, TileLayer } from "react-leaflet";
+import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer } from "react-leaflet";
 import { type EvaluatedMeter, haversineMeters, SAME_SPOT_M, type StopStatus } from "@/lib/stops";
-import { STATUS_STYLE } from "./status";
+import { CAUTION_ORDER, STATUS_STYLE } from "./status";
+import type { Stretch } from "./stretches";
 
 export interface LeafletMapProps {
   destination: { lat: number; lon: number };
   meters: EvaluatedMeter[];
+  /** Colored street stretches; empty when street data is unavailable (dots only). */
+  stretches: Stretch[];
 }
 
 const destinationIcon = L.divIcon({
@@ -18,9 +21,6 @@ const destinationIcon = L.divIcon({
   iconAnchor: [15, 41],
   popupAnchor: [0, -38],
 });
-
-// Least to most cautious: a shared marker shows its most cautious status, and warnings are drawn on top.
-const CAUTION_ORDER: StopStatus[] = ["ok", "ok_with_decal", "unclear", "avoid"];
 
 /** Twin meters sit at (nearly) the same spot; one marker lists them all so none is hidden. */
 function groupBySpot(meters: EvaluatedMeter[]): EvaluatedMeter[][] {
@@ -110,7 +110,7 @@ function MeterDetails({ meter }: { meter: EvaluatedMeter }) {
   );
 }
 
-export default function LeafletMap({ destination, meters }: LeafletMapProps) {
+export default function LeafletMap({ destination, meters, stretches }: LeafletMapProps) {
   const points: [number, number][] = [
     [destination.lat, destination.lon],
     ...meters.map((m): [number, number] => [m.lat, m.lon]),
@@ -132,6 +132,22 @@ export default function LeafletMap({ destination, meters }: LeafletMapProps) {
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         maxZoom={19}
       />
+      {stretches.map((s, i) => (
+        <Polyline
+          key={`casing-${i}`}
+          positions={s.points}
+          interactive={false}
+          pathOptions={{ color: "#fff", weight: 13, opacity: 0.85, lineCap: "butt" }}
+        />
+      ))}
+      {stretches.map((s, i) => (
+        <Polyline
+          key={`stretch-${i}`}
+          positions={s.points}
+          interactive={false}
+          pathOptions={{ color: STATUS_STYLE[s.status].color, weight: 9, opacity: 0.9, lineCap: "butt" }}
+        />
+      ))}
       {groups.map((group) => {
         const first = group[0];
         const status = topStatus(group);
@@ -140,8 +156,8 @@ export default function LeafletMap({ destination, meters }: LeafletMapProps) {
           <CircleMarker
             key={first.meter_id}
             center={[first.lat, first.lon]}
-            radius={11}
-            pathOptions={{ color: "#fff", weight: 2.5, fillColor: STATUS_STYLE[status].color, fillOpacity: 0.95 }}
+            radius={stretches.length ? 7 : 11}
+            pathOptions={{ color: "#fff", weight: stretches.length ? 2 : 2.5, fillColor: STATUS_STYLE[status].color, fillOpacity: 0.95 }}
             eventHandlers={{ add: (e) => makeAccessible(e, label) }}
           >
             <Popup>
