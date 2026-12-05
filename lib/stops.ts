@@ -1,3 +1,5 @@
+import { type Area, locateSpot, type SpotLocation } from "@/lib/streets";
+
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 export type Day = (typeof DAYS)[number];
 
@@ -36,6 +38,10 @@ export interface StopOption {
   distance_m: number;
   maps_link: string;
   pay_by_phone: string | null;
+  /** Options and avoid only: nearest street, e.g. "Water St" (null when unknown). */
+  street?: string | null;
+  /** Options and avoid only: nearest named place or building number (null when unknown). */
+  landmark?: string | null;
 }
 
 export interface CheckedAt {
@@ -324,27 +330,35 @@ function limitText(limit: string): string {
   return /^no time limit$/i.test(limit.trim()) ? "no time limit" : `${limit} limit`;
 }
 
-function optionSummary(o: Omit<StopOption, "summary">, sign?: Finding["sign"]): string {
+function locationPhrase(l: SpotLocation): string | null {
+  if (l.landmarkIsAddressOnStreet) return `at ${l.landmark}`;
+  const parts = [l.street && `on ${l.street}`, l.landmark && `in front of ${l.landmark}`].filter(Boolean);
+  return parts.length ? parts.join(", ") : null;
+}
+
+function optionSummary(o: Omit<StopOption, "summary">, sign?: Finding["sign"], location?: string | null): string {
+  // With a location: "Metered spot on Water St, in front of Starbucks (37 m): ..."
+  const at = (fallback: string) => (location ? ` ${location} (${o.distance_m} m)` : fallback);
   const pay = o.pay_by_phone ? ` PayByPhone ${o.pay_by_phone}.` : "";
   const note = o.note ? ` Note: ${o.note}.` : "";
   switch (o.status) {
     case "ok_with_decal": {
       const when = sign ? ` (${sign.days} ${shortTime(sign.time)})` : "";
       const tail = [o.rate, o.pay_by_phone && `PayByPhone ${o.pay_by_phone}`].filter(Boolean).join(", ");
-      return `Commercial loading zone, ${o.distance_m} m: OK with your decal for up to ${o.max_stop_minutes} min${when}.${tail ? ` ${tail}.` : ""}`;
+      return `Commercial loading zone${at(`, ${o.distance_m} m`)}: OK with your decal for up to ${o.max_stop_minutes} min${when}.${tail ? ` ${tail}.` : ""}`;
     }
     case "ok": {
       const details = [o.rate, o.time_limit && limitText(o.time_limit)].filter(Boolean).join(", ");
-      return `Metered spot, ${o.distance_m} m${details ? `: ${details}` : ""}.${pay}${note}`;
+      return `Metered spot${at(`, ${o.distance_m} m`)}${details ? `: ${details}` : ""}.${pay}${note}`;
     }
     case "avoid": {
       const why = sign
         ? `${sign.zone.toLowerCase()} (${sign.days.toLowerCase()}, ${shortTime(sign.time)})`
         : o.reason;
-      return `Avoid the spot ${o.distance_m} m away: ${why}.`;
+      return `Avoid the spot${at(` ${o.distance_m} m away`)}: ${why}.`;
     }
     case "unclear":
-      return `Unclear, ${o.distance_m} m: ${o.reason}.`;
+      return `Unclear${at(`, ${o.distance_m} m`)}: ${o.reason}.`;
   }
 }
 
@@ -389,6 +403,7 @@ export interface EvaluatedMeter {
   lat: number;
   lon: number;
   option: StopOption;
+  sign?: Finding["sign"];
 }
 
 /** Every in-service "Any Vehicle" meter with its status, nearest first. */
@@ -449,12 +464,26 @@ export function evaluateAllMeters(meters: Meter[], q: StopsQuery): EvaluatedMete
     };
     const { status, ...rest } = details;
     const option: StopOption = { status, summary: optionSummary(details, finding.sign), ...rest };
-    evaluated.push({ meter_id: meter.meter_id, lat: point.lat, lon: point.lon, option });
+    evaluated.push({ meter_id: meter.meter_id, lat: point.lat, lon: point.lon, option, sign: finding.sign });
   }
   return evaluated.sort((a, b) => a.option.distance_m - b.option.distance_m);
 }
 
-export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
+/** Adds street/landmark and leads the summary with them; keeps the plain summary when nothing is found. */
+function withLocation(e: EvaluatedMeter, area: Area | null | undefined): StopOption {
+  const loc = area ? locateSpot(area, e.lat, e.lon) : { street: null, landmark: null, landmarkIsAddressOnStreet: false };
+  const phrase = locationPhrase(loc);
+  const { summary, ...details } = e.option;
+  return {
+    ...e.option,
+    summary: phrase ? optionSummary(details, e.sign, phrase) : summary,
+    street: loc.street,
+    landmark: loc.landmark,
+  };
+}
+
+/** `area` (streets and places from Overpass) is optional; without it summaries keep the plain wording. */
+export function evaluateMeters(meters: Meter[], q: StopsQuery, area?: Area | null): StopsResponse {
   const evaluated = evaluateAllMeters(meters, q);
 
   // Twin meters share a spot; never return the same place twice across options and avoid.
@@ -468,13 +497,14 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
     }
   }
   const avoid = evaluated.find((e) => e.option.status === "avoid" && isNewSpot(e));
+  const options = picked.map((e) => withLocation(e, area));
 
   return {
     coverage: "metered_data",
-    headline: stopsHeadline(picked.map((e) => e.option)),
+    headline: stopsHeadline(options),
     checked_at: { day: q.day, time: q.time },
-    options: picked.map((e) => e.option),
-    avoid: avoid?.option ?? null,
+    options,
+    avoid: avoid ? withLocation(avoid, area) : null,
     unclear_count: evaluated.filter((e) => e.option.status === "unclear").length,
   };
 }

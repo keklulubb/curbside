@@ -11,6 +11,7 @@ import {
   type StopsResponse,
   vancouverNow,
 } from "@/lib/stops";
+import { fetchArea } from "@/lib/streets";
 
 /** Validates a stops tool `input` (lat/lon required); returns the query or an error message. */
 export function parseStopsInput(input: unknown): StopsQuery | string {
@@ -56,13 +57,15 @@ export function parseStopsInput(input: unknown): StopsQuery | string {
 
 /** Fetches and evaluates the meters for a query; never throws (errors become coverage "error"). */
 export async function checkStops(query: StopsQuery, request: Request): Promise<StopsResponse> {
+  // Streets and landmarks are optional: on any Overpass failure summaries keep the plain wording.
+  const area = fetchArea(query.lat, query.lon).catch(() => null);
   let result: StopsResponse;
   try {
     const meters = await fetchMeters(query.lat, query.lon);
     result =
       meters.length === 0
         ? { coverage: "no_data", headline: NO_DATA_HEADLINE }
-        : evaluateMeters(meters, query);
+        : evaluateMeters(meters, query, await area);
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     result = {
