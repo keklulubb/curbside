@@ -185,7 +185,7 @@ function TimeChips({ query, addr, params }: { query: StopsQuery; addr: string | 
     return `/map?${p.toString().replace(/%3A/g, ":")}`;
   };
   return (
-    <nav className="flex gap-2 overflow-x-auto px-3 pb-3" aria-label="Check another time">
+    <nav className="flex gap-1.5 overflow-x-auto px-3 pb-3" aria-label="Check another time">
       {chips.map(({ label, when }) => {
         const active = when ? !isNow && when.day === query.day && when.time === query.time : isNow;
         return (
@@ -194,7 +194,7 @@ function TimeChips({ query, addr, params }: { query: StopsQuery; addr: string | 
             href={href(when)}
             prefetch={false}
             aria-current={active ? "true" : undefined}
-            className={`flex h-11 shrink-0 items-center rounded-full px-4 text-[15px] font-medium ${
+            className={`flex h-11 shrink-0 items-center rounded-full px-3.5 text-[15px] font-medium ${
               active ? "bg-neutral-900 text-white" : "bg-white text-neutral-800 shadow-sm ring-1 ring-neutral-200"
             }`}
           >

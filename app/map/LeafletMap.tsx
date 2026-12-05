@@ -197,7 +197,7 @@ export default function LeafletMap({ destination, destinationLabel, focus, meter
             }}
           >
             <Popup>
-              <div className="max-h-[50dvh] min-w-[200px] overflow-y-auto text-[15px] leading-snug text-neutral-900">
+              <div className="max-h-[38dvh] min-w-[200px] overflow-y-auto text-[15px] leading-snug text-neutral-900">
                 {group.length > 1 && (
                   <p className="mb-1.5 text-sm text-neutral-500">{group.length} meters at this spot</p>
                 )}
