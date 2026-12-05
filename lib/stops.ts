@@ -341,8 +341,10 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
 }
 
 export async function fetchMeters(lat: number, lon: number): Promise<Meter[]> {
+  const point = `geom'POINT(${lon} ${lat})'`;
   const params: Record<string, string> = {
-    where: `within_distance(geo_point_2d, geom'POINT(${lon} ${lat})', ${SEARCH_RADIUS_M}m)`,
+    where: `within_distance(geo_point_2d, ${point}, ${SEARCH_RADIUS_M}m)`,
+    order_by: `distance(geo_point_2d, ${point})`,
     select: SELECT_FIELDS.join(", "),
     limit: "50",
   };
