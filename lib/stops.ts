@@ -349,7 +349,7 @@ function optionSummary(o: Omit<StopOption, "summary">, sign?: Finding["sign"]): 
 }
 
 function stopsHeadline(options: StopOption[]): string {
-  if (options.length === 0) return "No legal metered spots nearby right now. Check the sign before you stop.";
+  if (options.length === 0) return "No legal metered spots nearby for this stop. Check the sign before you stop.";
   const farthest = Math.max(...options.map((o) => o.distance_m));
   const best = options[0];
   const bestText =
@@ -357,7 +357,7 @@ function stopsHeadline(options: StopOption[]): string {
       ? `commercial loading zone ${best.distance_m} m away (decal, up to ${best.max_stop_minutes} min)`
       : `metered spot ${best.distance_m} m away (${[best.rate, best.time_limit && limitText(best.time_limit)].filter(Boolean).join(", ")})`;
   const spots = options.length === 1 ? "1 legal spot" : `${options.length} legal spots`;
-  return `${spots} within ${farthest} m. Best: ${bestText}.`;
+  return `${spots} within ${farthest} m. Best: ${bestText}.${best.note ? ` Note: ${best.note}.` : ""}`;
 }
 
 export const DEFAULT_STOP_MINUTES = 5;
