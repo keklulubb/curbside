@@ -19,8 +19,8 @@ const destinationIcon = L.divIcon({
   popupAnchor: [0, -38],
 });
 
-// Drawn later = on top, so warnings stay visible over nearby OK meters.
-const DRAW_ORDER: StopStatus[] = ["unclear", "ok", "ok_with_decal", "avoid"];
+// Least to most cautious: a shared marker shows its most cautious status, and warnings are drawn on top.
+const CAUTION_ORDER: StopStatus[] = ["ok", "ok_with_decal", "unclear", "avoid"];
 
 /** Twin meters sit at (nearly) the same spot; one marker lists them all so none is hidden. */
 function groupBySpot(meters: EvaluatedMeter[]): EvaluatedMeter[][] {
@@ -35,7 +35,7 @@ function groupBySpot(meters: EvaluatedMeter[]): EvaluatedMeter[][] {
 
 function topStatus(group: EvaluatedMeter[]): StopStatus {
   return group.reduce<StopStatus>(
-    (top, m) => (DRAW_ORDER.indexOf(m.option.status) > DRAW_ORDER.indexOf(top) ? m.option.status : top),
+    (top, m) => (CAUTION_ORDER.indexOf(m.option.status) > CAUTION_ORDER.indexOf(top) ? m.option.status : top),
     group[0].option.status,
   );
 }
@@ -97,7 +97,7 @@ export default function LeafletMap({ destination, meters }: LeafletMapProps) {
     ...meters.map((m): [number, number] => [m.lat, m.lon]),
   ];
   const groups = groupBySpot(meters).sort(
-    (a, b) => DRAW_ORDER.indexOf(topStatus(a)) - DRAW_ORDER.indexOf(topStatus(b)),
+    (a, b) => CAUTION_ORDER.indexOf(topStatus(a)) - CAUTION_ORDER.indexOf(topStatus(b)),
   );
 
   return (
