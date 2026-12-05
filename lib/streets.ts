@@ -141,34 +141,41 @@ export interface SpotLocation {
 
 type XY = readonly [x: number, y: number];
 
+/** Closest segment of a polyline to point p: its distance and which side of it p is on (-1, 0, 1). */
+function closestSegment(pts: XY[], [px, py]: XY): { dist: number; side: number } {
+  let best = { dist: Infinity, side: 0 };
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1];
+    const [bx, by] = pts[i];
+    const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len2));
+    const dist = Math.hypot(ax + t * (bx - ax) - px, ay + t * (by - ay) - py);
+    if (dist < best.dist) best = { dist, side: Math.sign((bx - ax) * (py - ay) - (by - ay) * (px - ax)) };
+  }
+  return best;
+}
+
 /** Street and landmark for a spot, from data already fetched for the area. */
 export function locateSpot(area: Area, lat: number, lon: number): SpotLocation {
   const kx = M_PER_DEG * Math.cos((lat * Math.PI) / 180);
   const xy = ([la, lo]: LatLon): XY => [(lo - lon) * kx, (la - lat) * M_PER_DEG];
 
-  let street: { name: string; dist: number; a: XY; b: XY } | null = null;
+  let street: { name: string; pts: XY[]; dist: number; side: number } | null = null;
   for (const s of area.streets) {
     if (!s.name) continue;
     const pts = s.points.map(xy);
-    for (let i = 1; i < pts.length; i++) {
-      const [ax, ay] = pts[i - 1];
-      const [bx, by] = pts[i];
-      const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
-      const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / len2));
-      const dist = Math.hypot(ax + t * (bx - ax), ay + t * (by - ay));
-      if (dist <= STREET_MAX_M && (!street || dist < street.dist)) street = { name: s.name, dist, a: pts[i - 1], b: pts[i] };
-    }
+    const c = closestSegment(pts, [0, 0]);
+    if (c.dist <= STREET_MAX_M && (!street || c.dist < street.dist)) street = { name: s.name, pts, ...c };
   }
 
-  // "In front of" must be on the spot's side of its street: compare which side of the street line each lies on.
-  const side = ([px, py]: XY) =>
-    street ? Math.sign((street.b[0] - street.a[0]) * (py - street.a[1]) - (street.b[1] - street.a[1]) * (px - street.a[0])) : 0;
-  const spotSide = street && street.dist >= 1 ? side([0, 0]) : 0;
+  // "In front of" must be on the spot's side of its street, judged against the part of the street nearest each place.
+  const spotSide = street && street.dist >= 1 ? street.side : 0;
+  const sameSide = (p: XY) => spotSide === 0 || closestSegment(street!.pts, p).side === spotSide;
 
   const nearest = (keep: (p: Place) => boolean) => {
     let best: { place: Place; dist: number } | null = null;
     for (const p of area.places) {
-      if (!keep(p) || (spotSide !== 0 && side(xy(p.point)) !== spotSide)) continue;
+      if (!keep(p) || !sameSide(xy(p.point))) continue;
       const dist = Math.hypot(...xy(p.point));
       if (dist <= LANDMARK_MAX_M && (!best || dist < best.dist)) best = { place: p, dist };
     }
