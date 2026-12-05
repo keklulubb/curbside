@@ -1,0 +1,358 @@
+export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+export type Day = (typeof DAYS)[number];
+
+export type StopStatus = "ok" | "ok_with_decal" | "avoid" | "unclear";
+
+export interface Meter {
+  meter_id: string;
+  service_status: string | null;
+  vehicle_type: string | null;
+  geo_point_2d: { lat: number; lon: number } | null;
+  mobile_payment_number: number | string | null;
+  rate_9am_6pm: string | null;
+  rate_6pm_10pm: string | null;
+  time_limit_9am_6pm: string | null;
+  time_limit_6pm_10pm: string | null;
+  time_limit_weekend_9am_6pm: string | null;
+  time_limit_weekend_6pm_10pm: string | null;
+  am_rush_hours: string | null;
+  pm_rush_hours: string | null;
+  prohibition_1_zone: string | null;
+  prohibition_1_days: string | null;
+  prohibition_1_time: string | null;
+  prohibition_2_zone: string | null;
+  prohibition_2_days: string | null;
+  prohibition_2_time: string | null;
+}
+
+export interface StopOption {
+  status: StopStatus;
+  reason: string;
+  note?: string;
+  rate: string | null;
+  time_limit: string | null;
+  max_stop_minutes?: number;
+  distance_m: number;
+  maps_link: string;
+  pay_by_phone: string | null;
+}
+
+export interface CheckedAt {
+  day: Day;
+  time: string;
+}
+
+export type StopsResponse =
+  | {
+      coverage: "metered_data";
+      checked_at: CheckedAt;
+      options: StopOption[];
+      avoid: StopOption | null;
+      unclear_count: number;
+    }
+  | { coverage: "no_data" }
+  | { coverage: "error"; message: string };
+
+const METERS_URL =
+  "https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/parking-meters/records";
+const SELECT_FIELDS = [
+  "meter_id",
+  "service_status",
+  "vehicle_type",
+  "geo_point_2d",
+  "mobile_payment_number",
+  "rate_9am_6pm",
+  "rate_6pm_10pm",
+  "time_limit_9am_6pm",
+  "time_limit_6pm_10pm",
+  "time_limit_weekend_9am_6pm",
+  "time_limit_weekend_6pm_10pm",
+  "am_rush_hours",
+  "pm_rush_hours",
+  "prohibition_1_zone",
+  "prohibition_1_days",
+  "prohibition_1_time",
+  "prohibition_2_zone",
+  "prohibition_2_days",
+  "prohibition_2_time",
+];
+const SEARCH_RADIUS_M = 150;
+const FETCH_TIMEOUT_MS = 8000;
+const MINUTES_PER_DAY = 1440;
+const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
+const WEEKDAYS = [0, 1, 2, 3, 4];
+const CVLZ_MAX_STOP_MINUTES = 30;
+const MAX_OPTIONS = 3;
+
+export function vancouverNow(now: Date = new Date()): CheckedAt {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Vancouver",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return { day: get("weekday") as Day, time: `${get("hour")}:${get("minute")}` };
+}
+
+/** Parses "HH:MM" (24h) into minutes after midnight. */
+export function parseClock(text: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/** Parses "7:00am" / "7am" / "12:30pm" into minutes after midnight. */
+function parseTimeOfDay(text: string): number | null {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?$/i.exec(text.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = m[2] ? Number(m[2]) : 0;
+  if (h < 1 || h > 12 || min > 59) return null;
+  return (h % 12) * 60 + (m[3].toLowerCase() === "p" ? 720 : 0) + min;
+}
+
+/** Parses "3:00pm to 7:00pm" or "Anytime" into [start, end) minutes; end may exceed 1440 for overnight. */
+export function parseTimeRange(text: string): { start: number; end: number } | null {
+  const t = text.trim();
+  if (/^any\s*time$/i.test(t)) return { start: 0, end: MINUTES_PER_DAY };
+  const m = /^(.+?)\s*(?:to|-|–)\s*(.+)$/i.exec(t);
+  if (!m) return null;
+  const start = parseTimeOfDay(m[1]);
+  let end = parseTimeOfDay(m[2]);
+  if (start === null || end === null) return null;
+  if (end <= start) end += MINUTES_PER_DAY;
+  return { start, end };
+}
+
+function dayIndex(text: string): number | null {
+  const i = DAYS.findIndex((d) => d.toLowerCase() === text.trim().slice(0, 3).toLowerCase());
+  return i === -1 ? null : i;
+}
+
+/** Parses "Mon-Sat", "Sat", "Mon, Wed-Fri", "7 Days a Week" into day indexes (Mon = 0). */
+export function parseDays(text: string): number[] | null {
+  const t = text.trim();
+  if (/^(7 days( a week)?|daily|every ?day|all days)$/i.test(t)) return [0, 1, 2, 3, 4, 5, 6];
+  const days = new Set<number>();
+  for (const part of t.split(/\s*(?:,|&|\band\b)\s*/i)) {
+    const range = /^([a-z]{3,})\.?\s*(?:-|–|to)\s*([a-z]{3,})\.?$/i.exec(part);
+    const single = /^([a-z]{3,})\.?$/i.exec(part);
+    if (range) {
+      const from = dayIndex(range[1]);
+      const to = dayIndex(range[2]);
+      if (from === null || to === null) return null;
+      for (let d = from; ; d = (d + 1) % 7) {
+        days.add(d);
+        if (d === to) break;
+      }
+    } else if (single) {
+      const d = dayIndex(single[1]);
+      if (d === null) return null;
+      days.add(d);
+    } else {
+      return null;
+    }
+  }
+  return days.size ? [...days].sort() : null;
+}
+
+/** True if the stop [start, start + duration) overlaps the time window on any of the given days. */
+function overlaps(
+  days: number[],
+  window: { start: number; end: number },
+  stopStart: number,
+  stopMinutes: number,
+): boolean {
+  const stopEnd = stopStart + Math.max(1, stopMinutes);
+  return days.some((d) => {
+    const ws = d * MINUTES_PER_DAY + window.start;
+    const we = d * MINUTES_PER_DAY + window.end;
+    return [-MINUTES_PER_WEEK, 0, MINUTES_PER_WEEK].some(
+      (shift) => ws + shift < stopEnd && stopStart < we + shift,
+    );
+  });
+}
+
+export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = rad(lat2 - lat1);
+  const dLon = rad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(a));
+}
+
+function formatRate(rate: string | number | null): string | null {
+  if (rate === null || rate === undefined || rate === "") return null;
+  if (typeof rate === "number") return `$${rate.toFixed(2)}/hr`;
+  return /\/\s*hr?$/i.test(rate) ? rate : `${rate}/hr`;
+}
+
+function meterPeriod(
+  meter: Meter,
+  day: number,
+  minute: number,
+): { rate: string | null; time_limit: string | null; note?: string } {
+  const weekend = day >= 5;
+  const daytime = {
+    rate: formatRate(meter.rate_9am_6pm),
+    time_limit: weekend ? meter.time_limit_weekend_9am_6pm : meter.time_limit_9am_6pm,
+  };
+  if (minute >= 9 * 60 && minute < 18 * 60) return daytime;
+  if (minute >= 18 * 60 && minute < 22 * 60) {
+    return {
+      rate: formatRate(meter.rate_6pm_10pm),
+      time_limit: weekend ? meter.time_limit_weekend_6pm_10pm : meter.time_limit_6pm_10pm,
+    };
+  }
+  return { ...daytime, note: "meter hours may not apply, check the meter" };
+}
+
+interface Finding {
+  status: StopStatus;
+  reason: string;
+  max_stop_minutes?: number;
+}
+
+const SEVERITY: Record<StopStatus, number> = { ok: 0, ok_with_decal: 1, unclear: 2, avoid: 3 };
+
+function evaluateRestrictions(
+  meter: Meter,
+  day: number,
+  minute: number,
+  stopMinutes: number,
+  hasDecal: boolean,
+): Finding | null {
+  const findings: Finding[] = [];
+  const stopStart = day * MINUTES_PER_DAY + minute;
+
+  for (const rush of [meter.am_rush_hours, meter.pm_rush_hours]) {
+    if (!rush?.trim()) continue;
+    const window = parseTimeRange(rush);
+    if (!window) {
+      findings.push({ status: "unclear", reason: `could not read rush hours "${rush}", check the sign` });
+    } else if (overlaps(WEEKDAYS, window, stopStart, stopMinutes)) {
+      findings.push({ status: "avoid", reason: "rush-hour no stopping, tow zone" });
+    }
+  }
+
+  const prohibitions = [
+    [meter.prohibition_1_zone, meter.prohibition_1_days, meter.prohibition_1_time],
+    [meter.prohibition_2_zone, meter.prohibition_2_days, meter.prohibition_2_time],
+  ];
+  for (const [rawZone, rawDays, rawTime] of prohibitions) {
+    const zone = rawZone?.trim();
+    if (!zone) continue;
+    const days = rawDays ? parseDays(rawDays) : null;
+    const window = rawTime ? parseTimeRange(rawTime) : null;
+    if (!days || !window) {
+      findings.push({ status: "unclear", reason: `could not read ${zone} hours, check the sign` });
+      continue;
+    }
+    if (!overlaps(days, window, stopStart, stopMinutes)) continue;
+
+    const upper = zone.toUpperCase();
+    if (upper === "CVLZ") {
+      findings.push(
+        hasDecal
+          ? {
+              status: "ok_with_decal",
+              reason: `commercial loading zone ${rawDays} ${rawTime}`,
+              max_stop_minutes: CVLZ_MAX_STOP_MINUTES,
+            }
+          : {
+              status: "avoid",
+              reason: "commercial loading zone, $150 ticket without a commercial decal",
+            },
+      );
+    } else if (upper === "LOADING ZONE") {
+      findings.push({ status: "unclear", reason: "loading zone, check the sign" });
+    } else {
+      findings.push({ status: "avoid", reason: `${zone} ${rawDays} ${rawTime}` });
+    }
+  }
+
+  // Most restrictive finding wins; ties keep rule order (rush hours, then prohibition 1, then 2).
+  return findings.reduce<Finding | null>(
+    (worst, f) => (!worst || SEVERITY[f.status] > SEVERITY[worst.status] ? f : worst),
+    null,
+  );
+}
+
+export interface StopsQuery {
+  lat: number;
+  lon: number;
+  day: Day;
+  time: string;
+  stopMinutes: number;
+  hasCommercialDecal: boolean;
+}
+
+export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
+  const day = DAYS.indexOf(q.day);
+  const minute = parseClock(q.time);
+  if (day === -1 || minute === null) throw new Error(`invalid day/time ${q.day} ${q.time}`);
+
+  const evaluated: StopOption[] = [];
+  for (const meter of meters) {
+    if (meter.service_status !== "In Service") continue;
+    if (meter.vehicle_type !== "Any Vehicle") continue;
+    const point = meter.geo_point_2d;
+    if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
+
+    const finding = evaluateRestrictions(meter, day, minute, q.stopMinutes, q.hasCommercialDecal) ?? {
+      status: "ok" as const,
+      reason: "regular metered parking",
+    };
+    const period = meterPeriod(meter, day, minute);
+    evaluated.push({
+      status: finding.status,
+      reason: finding.reason,
+      ...(finding.status === "ok" && period.note ? { note: period.note } : {}),
+      rate: period.rate,
+      time_limit: period.time_limit,
+      ...(finding.max_stop_minutes !== undefined ? { max_stop_minutes: finding.max_stop_minutes } : {}),
+      distance_m: Math.round(haversineMeters(q.lat, q.lon, point.lat, point.lon)),
+      maps_link: `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lon}`,
+      pay_by_phone:
+        meter.mobile_payment_number === null || meter.mobile_payment_number === undefined
+          ? null
+          : String(meter.mobile_payment_number),
+    });
+  }
+  evaluated.sort((a, b) => a.distance_m - b.distance_m);
+
+  return {
+    coverage: "metered_data",
+    checked_at: { day: q.day, time: q.time },
+    options: evaluated
+      .filter((o) => o.status === "ok" || o.status === "ok_with_decal")
+      .slice(0, MAX_OPTIONS),
+    avoid: evaluated.find((o) => o.status === "avoid") ?? null,
+    unclear_count: evaluated.filter((o) => o.status === "unclear").length,
+  };
+}
+
+export async function fetchMeters(lat: number, lon: number): Promise<Meter[]> {
+  const params: Record<string, string> = {
+    where: `within_distance(geo_point_2d, geom'POINT(${lon} ${lat})', ${SEARCH_RADIUS_M}m)`,
+    select: SELECT_FIELDS.join(", "),
+    limit: "50",
+  };
+  const query = Object.entries(params)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+  const res = await fetch(`${METERS_URL}?${query}`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`parking meter API returned HTTP ${res.status}`);
+  const body = (await res.json()) as { results?: Meter[] };
+  if (!Array.isArray(body.results)) throw new Error("parking meter API returned no results field");
+  return body.results;
+}
