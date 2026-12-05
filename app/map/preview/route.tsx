@@ -25,13 +25,17 @@ function project(lat: number, lon: number, z: number) {
   };
 }
 
-/** Highest zoom (<= 18) that keeps every meter on the image. */
+// The title banner covers the top; the map below it is centered on the destination.
+const BANNER = 140;
+const MAP_HEIGHT = HEIGHT - BANNER;
+
+/** Highest zoom (<= 18) that keeps every meter on the map below the banner. */
 function fitZoom(lat: number, lon: number, meters: EvaluatedMeter[]): number {
   for (let z = 18; z > 15; z--) {
     const c = project(lat, lon, z);
     const fits = meters.every((m) => {
       const p = project(m.lat, m.lon, z);
-      return Math.abs(p.x - c.x) < WIDTH / 2 - 30 && Math.abs(p.y - c.y) < HEIGHT / 2 - 30;
+      return Math.abs(p.x - c.x) < WIDTH / 2 - 30 && Math.abs(p.y - c.y) < MAP_HEIGHT / 2 - 30;
     });
     if (fits) return z;
   }
@@ -48,7 +52,7 @@ interface Tile {
 async function fetchTiles(z: number, originX: number, originY: number): Promise<Tile[] | null> {
   const jobs: Promise<Tile>[] = [];
   for (let tx = Math.floor(originX / TILE); tx * TILE < originX + WIDTH; tx++) {
-    for (let ty = Math.floor(originY / TILE); ty * TILE < originY + HEIGHT; ty++) {
+    for (let ty = Math.floor((originY + BANNER) / TILE); ty * TILE < originY + HEIGHT; ty++) {
       jobs.push(
         fetch(`${TILE_URL}/${z}/${tx}/${ty}.png`, {
           headers: { "User-Agent": USER_AGENT },
@@ -84,7 +88,7 @@ export async function GET(request: NextRequest) {
   const z = query ? fitZoom(query.lat, query.lon, meters) : 0;
   const center = query ? project(query.lat, query.lon, z) : { x: 0, y: 0 };
   const originX = center.x - WIDTH / 2;
-  const originY = center.y - HEIGHT / 2;
+  const originY = center.y - BANNER - MAP_HEIGHT / 2;
   const tiles = query ? await fetchTiles(z, originX, originY) : null;
 
   const counts = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<StopStatus, number>;
@@ -127,7 +131,7 @@ export async function GET(request: NextRequest) {
             width={60}
             height={84}
             viewBox="0 0 30 42"
-            style={{ position: "absolute", left: WIDTH / 2 - 30, top: HEIGHT / 2 - 82 }}
+            style={{ position: "absolute", left: WIDTH / 2 - 30, top: BANNER + MAP_HEIGHT / 2 - 82 }}
           >
             <path
               d="M15 1C7.3 1 1 7.2 1 14.9 1 25.3 15 41 15 41s14-15.7 14-26.1C29 7.2 22.7 1 15 1z"
@@ -141,33 +145,38 @@ export async function GET(request: NextRequest) {
         <div
           style={{
             position: "absolute",
-            left: 32,
-            top: 32,
+            left: 0,
+            top: 0,
+            width: WIDTH,
+            height: BANNER,
             display: "flex",
-            flexDirection: "column",
-            padding: "22px 30px",
-            borderRadius: 20,
-            background: "rgba(255,255,255,0.94)",
-            boxShadow: "0 2px 12px rgba(0,0,0,0.25)",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "0 40px",
+            background: "white",
+            borderBottom: "1px solid #e5e7eb",
+            boxShadow: "0 2px 10px rgba(0,0,0,0.18)",
             color: "#111827",
           }}
         >
-          <div style={{ fontSize: 56, fontWeight: 700, lineHeight: 1.1 }}>Where can I stop?</div>
-          {query && (
-            <div style={{ marginTop: 8, fontSize: 30, color: "#374151" }}>
-              {`${query.day} ${query.time} · Commercial decal: ${query.hasCommercialDecal ? "yes" : "no"}`}
-            </div>
-          )}
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <div style={{ fontSize: 56, fontWeight: 700, lineHeight: 1.1 }}>Where can I stop?</div>
+            {query && (
+              <div style={{ marginTop: 6, fontSize: 30, color: "#374151" }}>
+                {`${query.day} ${query.time} · Commercial decal: ${query.hasCommercialDecal ? "yes" : "no"}`}
+              </div>
+            )}
+          </div>
           {meters.length > 0 && (
-            <div style={{ display: "flex", marginTop: 14, fontSize: 26, color: "#1f2937" }}>
+            <div style={{ display: "flex", flexDirection: "column", fontSize: 25, color: "#1f2937" }}>
               {STATUS_ORDER.filter((s) => counts[s] > 0).map((s) => (
-                <div key={s} style={{ display: "flex", alignItems: "center", marginRight: 24 }}>
+                <div key={s} style={{ display: "flex", alignItems: "center", margin: "2px 0" }}>
                   <div
                     style={{
                       width: 22,
                       height: 22,
                       borderRadius: 11,
-                      marginRight: 8,
+                      marginRight: 10,
                       background: STATUS_STYLE[s].color,
                       border: "3px solid white",
                       boxShadow: "0 0 0 1px rgba(0,0,0,0.25)",
