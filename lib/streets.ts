@@ -139,12 +139,14 @@ export interface SpotLocation {
   landmarkIsAddressOnStreet: boolean;
 }
 
+type XY = readonly [x: number, y: number];
+
 /** Street and landmark for a spot, from data already fetched for the area. */
 export function locateSpot(area: Area, lat: number, lon: number): SpotLocation {
   const kx = M_PER_DEG * Math.cos((lat * Math.PI) / 180);
-  const xy = ([la, lo]: LatLon) => [(lo - lon) * kx, (la - lat) * M_PER_DEG] as const;
+  const xy = ([la, lo]: LatLon): XY => [(lo - lon) * kx, (la - lat) * M_PER_DEG];
 
-  let street: { name: string; dist: number } | null = null;
+  let street: { name: string; dist: number; a: XY; b: XY } | null = null;
   for (const s of area.streets) {
     if (!s.name) continue;
     const pts = s.points.map(xy);
@@ -154,14 +156,19 @@ export function locateSpot(area: Area, lat: number, lon: number): SpotLocation {
       const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
       const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / len2));
       const dist = Math.hypot(ax + t * (bx - ax), ay + t * (by - ay));
-      if (dist <= STREET_MAX_M && (!street || dist < street.dist)) street = { name: s.name, dist };
+      if (dist <= STREET_MAX_M && (!street || dist < street.dist)) street = { name: s.name, dist, a: pts[i - 1], b: pts[i] };
     }
   }
+
+  // "In front of" must be on the spot's side of its street: compare which side of the street line each lies on.
+  const side = ([px, py]: XY) =>
+    street ? Math.sign((street.b[0] - street.a[0]) * (py - street.a[1]) - (street.b[1] - street.a[1]) * (px - street.a[0])) : 0;
+  const spotSide = street && street.dist >= 1 ? side([0, 0]) : 0;
 
   const nearest = (keep: (p: Place) => boolean) => {
     let best: { place: Place; dist: number } | null = null;
     for (const p of area.places) {
-      if (!keep(p)) continue;
+      if (!keep(p) || (spotSide !== 0 && side(xy(p.point)) !== spotSide)) continue;
       const dist = Math.hypot(...xy(p.point));
       if (dist <= LANDMARK_MAX_M && (!best || dist < best.dist)) best = { place: p, dist };
     }
