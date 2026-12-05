@@ -1,5 +1,5 @@
 import { io } from "next/cache";
-import { DAYS, type Day, DEFAULT_STOP_MINUTES, parseClock, type StopsQuery, vancouverNow } from "@/lib/stops";
+import { type CheckedAt, DAYS, type Day, DEFAULT_STOP_MINUTES, parseClock, type StopsQuery, vancouverNow } from "@/lib/stops";
 
 export type MapSearchParams = Record<string, string | string[] | undefined>;
 
@@ -28,4 +28,15 @@ export async function resolveMapQuery(params: MapSearchParams): Promise<StopsQue
   const stopParam = Number(first(params.stop));
   const stopMinutes = Number.isFinite(stopParam) && stopParam >= 0 ? stopParam : DEFAULT_STOP_MINUTES;
   return { lat, lon, day, time, stopMinutes, hasCommercialDecal: first(params.decal) === "1" };
+}
+
+/** Destination label from map_link's addr= (the address the driver texted), if any. */
+export function readAddr(params: MapSearchParams): string | null {
+  const addr = first(params.addr)?.trim().slice(0, 120);
+  return addr || null;
+}
+
+/** Vancouver day and time `minutes` from now (call after `io()`). */
+export function vancouverIn(minutes: number): CheckedAt {
+  return vancouverNow(new Date(Date.now() + minutes * 60_000));
 }

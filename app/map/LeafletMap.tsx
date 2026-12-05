@@ -2,13 +2,24 @@
 
 import "leaflet/dist/leaflet.css";
 import L, { type LeafletEvent } from "leaflet";
-import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer } from "react-leaflet";
+import { useEffect, useState } from "react";
+import { CircleMarker, MapContainer, Marker, Polyline, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
 import { type EvaluatedMeter, haversineMeters, SAME_SPOT_M, type StopStatus } from "@/lib/stops";
 import { CAUTION_ORDER, STATUS_STYLE } from "./status";
 import type { Stretch } from "./stretches";
 
+/** A spot to fly to and open; `seq` changes on every tap so the same spot can be shown again. */
+export interface FocusTarget {
+  lat: number;
+  lon: number;
+  seq: number;
+}
+
 export interface LeafletMapProps {
   destination: { lat: number; lon: number };
+  /** The texted address, shown on the destination pin. */
+  destinationLabel?: string | null;
+  focus?: FocusTarget | null;
   meters: EvaluatedMeter[];
   /** Colored street stretches; empty when street data is unavailable (dots only). */
   stretches: Stretch[];
@@ -110,7 +121,24 @@ function MeterDetails({ meter }: { meter: EvaluatedMeter }) {
   );
 }
 
-export default function LeafletMap({ destination, meters, stretches }: LeafletMapProps) {
+/** Flies to the focused spot and opens the popup of the marker there. */
+function FlyToFocus({ focus, markers }: { focus?: FocusTarget | null; markers: Map<string, L.CircleMarker> }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!focus) return;
+    const target = [...markers.values()].find((m) => {
+      const p = m.getLatLng();
+      return haversineMeters(p.lat, p.lng, focus.lat, focus.lon) <= SAME_SPOT_M;
+    });
+    map.closePopup();
+    map.flyTo([focus.lat, focus.lon], Math.max(map.getZoom(), 18), { duration: 0.6 });
+    map.once("moveend", () => target?.openPopup());
+  }, [focus, map, markers]);
+  return null;
+}
+
+export default function LeafletMap({ destination, destinationLabel, focus, meters, stretches }: LeafletMapProps) {
+  const [markers] = useState(() => new Map<string, L.CircleMarker>());
   const points: [number, number][] = [
     [destination.lat, destination.lon],
     ...meters.map((m): [number, number] => [m.lat, m.lon]),
@@ -125,6 +153,7 @@ export default function LeafletMap({ destination, meters, stretches }: LeafletMa
         ? { bounds: L.latLngBounds(points), boundsOptions: { padding: [28, 28], maxZoom: 18 } }
         : { center: points[0], zoom: 17 })}
       className="h-full w-full"
+      style={{ fontFamily: "inherit" }}
       scrollWheelZoom
     >
       <TileLayer
@@ -159,6 +188,13 @@ export default function LeafletMap({ destination, meters, stretches }: LeafletMa
             radius={stretches.length ? 7 : 11}
             pathOptions={{ color: "#fff", weight: stretches.length ? 2 : 2.5, fillColor: STATUS_STYLE[status].color, fillOpacity: 0.95 }}
             eventHandlers={{ add: (e) => makeAccessible(e, label) }}
+            ref={(m) => {
+              if (!m) return;
+              markers.set(first.meter_id, m);
+              return () => {
+                markers.delete(first.meter_id);
+              };
+            }}
           >
             <Popup>
               <div className="max-h-[50dvh] min-w-[200px] overflow-y-auto text-[15px] leading-snug text-neutral-900">
@@ -186,8 +222,14 @@ export default function LeafletMap({ destination, meters, stretches }: LeafletMa
         );
       })}
       <Marker position={[destination.lat, destination.lon]} icon={destinationIcon}>
-        <Popup>Your destination</Popup>
+        {destinationLabel && (
+          <Tooltip permanent direction="top" offset={[0, -40]} className="!rounded-lg !px-2 !py-0.5 !text-[13px] !font-semibold">
+            {destinationLabel}
+          </Tooltip>
+        )}
+        <Popup>{destinationLabel ?? "Your destination"}</Popup>
       </Marker>
+      <FlyToFocus focus={focus} markers={markers} />
     </MapContainer>
   );
 }
