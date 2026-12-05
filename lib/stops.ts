@@ -83,17 +83,19 @@ const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
 const WEEKDAYS = [0, 1, 2, 3, 4];
 const CVLZ_MAX_STOP_MINUTES = 30;
 const MAX_OPTIONS = 3;
+const SAME_SPOT_M = 5;
+const OFF_HOURS_NOTE = "meter hours may not apply, check the meter";
+
+/** BC has been on permanent UTC-7 since 2026-11-01, so Vancouver time is a fixed offset. */
+const VANCOUVER_UTC_OFFSET_HOURS = -7;
 
 export function vancouverNow(now: Date = new Date()): CheckedAt {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Vancouver",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  return { day: get("weekday") as Day, time: `${get("hour")}:${get("minute")}` };
+  const local = new Date(now.getTime() + VANCOUVER_UTC_OFFSET_HOURS * 3600 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    day: DAYS[(local.getUTCDay() + 6) % 7],
+    time: `${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}`,
+  };
 }
 
 /** Parses "HH:MM" (24h) into minutes after midnight. */
@@ -180,6 +182,16 @@ function overlaps(
   });
 }
 
+/** Parses "2 Hr", "30 Min", "No Time Limit" into minutes (Infinity = no limit). */
+export function parseTimeLimit(text: string | null): number | null {
+  if (!text) return null;
+  const t = text.trim();
+  if (/^no time limit$/i.test(t)) return Infinity;
+  const m = /^(\d+(?:\.\d+)?)\s*(hrs?|hours?|mins?|minutes?)$/i.exec(t);
+  if (!m) return null;
+  return Number(m[1]) * (m[2].toLowerCase().startsWith("h") ? 60 : 1);
+}
+
 export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const rad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = rad(lat2 - lat1);
@@ -212,7 +224,7 @@ function meterPeriod(
       time_limit: weekend ? meter.time_limit_weekend_6pm_10pm : meter.time_limit_6pm_10pm,
     };
   }
-  return { ...daytime, note: "meter hours may not apply, check the meter" };
+  return { ...daytime, note: OFF_HOURS_NOTE };
 }
 
 interface Finding {
@@ -300,22 +312,46 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
   const minute = parseClock(q.time);
   if (day === -1 || minute === null) throw new Error(`invalid day/time ${q.day} ${q.time}`);
 
-  const evaluated: StopOption[] = [];
+  const evaluated: { option: StopOption; lat: number; lon: number }[] = [];
   for (const meter of meters) {
     if (meter.service_status !== "In Service") continue;
     if (meter.vehicle_type !== "Any Vehicle") continue;
     const point = meter.geo_point_2d;
     if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) continue;
 
-    const finding = evaluateRestrictions(meter, day, minute, q.stopMinutes, q.hasCommercialDecal) ?? {
-      status: "ok" as const,
-      reason: "regular metered parking",
-    };
+    let finding: Finding = evaluateRestrictions(
+      meter,
+      day,
+      minute,
+      q.stopMinutes,
+      q.hasCommercialDecal,
+    ) ?? { status: "ok", reason: "regular metered parking" };
     const period = meterPeriod(meter, day, minute);
-    evaluated.push({
+    const notes: string[] = [];
+    if (finding.status === "ok" && period.note) notes.push(period.note);
+
+    if (finding.status === "ok_with_decal" && q.stopMinutes > CVLZ_MAX_STOP_MINUTES) {
+      finding = {
+        status: "avoid",
+        reason: `limit is ${CVLZ_MAX_STOP_MINUTES} min, your stop is ${q.stopMinutes} min`,
+      };
+    } else if (finding.status === "ok" && period.note !== OFF_HOURS_NOTE) {
+      const limit = parseTimeLimit(period.time_limit);
+      if (limit === null) {
+        notes.push("check the posted time limit");
+      } else if (q.stopMinutes > limit) {
+        finding = {
+          status: "avoid",
+          reason: `limit is ${period.time_limit}, your stop is ${q.stopMinutes} min`,
+        };
+        notes.length = 0;
+      }
+    }
+
+    const option: StopOption = {
       status: finding.status,
       reason: finding.reason,
-      ...(finding.status === "ok" && period.note ? { note: period.note } : {}),
+      ...(notes.length ? { note: notes.join("; ") } : {}),
       rate: period.rate,
       time_limit: period.time_limit,
       ...(finding.max_stop_minutes !== undefined ? { max_stop_minutes: finding.max_stop_minutes } : {}),
@@ -325,18 +361,29 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
         meter.mobile_payment_number === null || meter.mobile_payment_number === undefined
           ? null
           : String(meter.mobile_payment_number),
-    });
+    };
+    evaluated.push({ option, lat: point.lat, lon: point.lon });
   }
-  evaluated.sort((a, b) => a.distance_m - b.distance_m);
+  evaluated.sort((a, b) => a.option.distance_m - b.option.distance_m);
+
+  // Twin meters share a spot; never return the same place twice across options and avoid.
+  const picked: (typeof evaluated)[number][] = [];
+  const isNewSpot = (e: (typeof evaluated)[number]) =>
+    picked.every((p) => haversineMeters(p.lat, p.lon, e.lat, e.lon) > SAME_SPOT_M);
+  for (const e of evaluated) {
+    if (picked.length >= MAX_OPTIONS) break;
+    if ((e.option.status === "ok" || e.option.status === "ok_with_decal") && isNewSpot(e)) {
+      picked.push(e);
+    }
+  }
+  const avoid = evaluated.find((e) => e.option.status === "avoid" && isNewSpot(e));
 
   return {
     coverage: "metered_data",
     checked_at: { day: q.day, time: q.time },
-    options: evaluated
-      .filter((o) => o.status === "ok" || o.status === "ok_with_decal")
-      .slice(0, MAX_OPTIONS),
-    avoid: evaluated.find((o) => o.status === "avoid") ?? null,
-    unclear_count: evaluated.filter((o) => o.status === "unclear").length,
+    options: picked.map((e) => e.option),
+    avoid: avoid?.option ?? null,
+    unclear_count: evaluated.filter((e) => e.option.status === "unclear").length,
   };
 }
 
