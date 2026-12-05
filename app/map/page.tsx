@@ -8,6 +8,7 @@ import {
   type EvaluatedMeter,
   evaluateAllMeters,
   fetchMeters,
+  MAX_METERS_LIMIT,
   parseClock,
   type StopStatus,
   vancouverNow,
@@ -64,7 +65,7 @@ async function MapContent({ searchParams }: { searchParams: SearchParams }) {
   let meters: EvaluatedMeter[] = [];
   let problem: string | null = null;
   try {
-    const raw = await fetchMeters(lat, lon);
+    const raw = await fetchMeters(lat, lon, MAX_METERS_LIMIT);
     meters = evaluateAllMeters(raw, { lat, lon, day, time, stopMinutes, hasCommercialDecal: decal });
     if (meters.length === 0) problem = "No metered parking data near here. Check the signs.";
   } catch {

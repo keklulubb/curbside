@@ -415,13 +415,16 @@ export function evaluateMeters(meters: Meter[], q: StopsQuery): StopsResponse {
   };
 }
 
-export async function fetchMeters(lat: number, lon: number): Promise<Meter[]> {
+/** The API caps `limit` at 100; the stops tool only needs the nearest 50. */
+export const MAX_METERS_LIMIT = 100;
+
+export async function fetchMeters(lat: number, lon: number, limit = 50): Promise<Meter[]> {
   const point = `geom'POINT(${lon} ${lat})'`;
   const params: Record<string, string> = {
     where: `within_distance(geo_point_2d, ${point}, ${SEARCH_RADIUS_M}m)`,
     order_by: `distance(geo_point_2d, ${point})`,
     select: SELECT_FIELDS.join(", "),
-    limit: "50",
+    limit: String(limit),
   };
   const query = Object.entries(params)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
