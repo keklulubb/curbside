@@ -31,7 +31,10 @@ async function queryOverpass(lat: number, lon: number): Promise<Street[]> {
   if (!res.ok) throw new Error(`Overpass returned HTTP ${res.status}`);
   const body = (await res.json()) as {
     elements?: { type: string; id: number; geometry?: { lat: number; lon: number }[] }[];
+    remark?: string;
   };
+  // Overpass reports timeouts and server errors as HTTP 200 with a remark and partial or no elements.
+  if (body.remark) throw new Error(`Overpass: ${body.remark}`);
   if (!Array.isArray(body.elements)) throw new Error("Overpass returned no elements");
   return body.elements
     .filter((e) => e.type === "way" && Array.isArray(e.geometry) && e.geometry.length >= 2)
