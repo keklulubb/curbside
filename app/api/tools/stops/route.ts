@@ -5,15 +5,16 @@
 
 import {
   DAYS,
+  DEFAULT_STOP_MINUTES,
   type Day,
   evaluateMeters,
   fetchMeters,
+  mapQueryString,
   parseClock,
+  type StopsQuery,
   type StopsResponse,
   vancouverNow,
 } from "@/lib/stops";
-
-const DEFAULT_STOP_MINUTES = 5;
 
 function badRequest(error: string) {
   return Response.json({ error }, { status: 400 });
@@ -57,20 +58,19 @@ export async function POST(request: Request) {
       ? stop_minutes
       : DEFAULT_STOP_MINUTES;
 
+  const query: StopsQuery = {
+    lat,
+    lon,
+    day: checkedDay,
+    time: checkedTime,
+    stopMinutes,
+    hasCommercialDecal: has_commercial_decal === true,
+  };
+
   let result: StopsResponse;
   try {
     const meters = await fetchMeters(lat, lon);
-    result =
-      meters.length === 0
-        ? { coverage: "no_data" }
-        : evaluateMeters(meters, {
-            lat,
-            lon,
-            day: checkedDay,
-            time: checkedTime,
-            stopMinutes,
-            hasCommercialDecal: has_commercial_decal === true,
-          });
+    result = meters.length === 0 ? { coverage: "no_data" } : evaluateMeters(meters, query);
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     result = {
@@ -80,5 +80,13 @@ export async function POST(request: Request) {
         : `parking meter lookup failed: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  return Response.json(result);
+  return Response.json({ ...result, map_link: `${requestOrigin(request)}/map?${mapQueryString(query)}` });
+}
+
+function requestOrigin(request: Request): string {
+  const url = new URL(request.url);
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? url.host;
+  const proto =
+    request.headers.get("x-forwarded-proto")?.split(",")[0].trim() ?? url.protocol.replace(":", "");
+  return `${proto}://${host.split(",")[0].trim()}`;
 }
