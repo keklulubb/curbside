@@ -68,7 +68,10 @@ function makeAccessible(e: LeafletEvent, label: string) {
     }
   });
   layer.on("popupclose", () => {
-    if (openedByKeyboard) (el as SVGElement).focus();
+    // Only take focus back if it was lost with the popup, not moved elsewhere (e.g. another marker).
+    const active = document.activeElement;
+    const lost = !active || active === document.body || layer.getPopup()?.getElement()?.contains(active);
+    if (openedByKeyboard && lost) (el as SVGElement).focus();
     openedByKeyboard = false;
   });
 }
