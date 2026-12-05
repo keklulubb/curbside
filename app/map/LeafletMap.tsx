@@ -60,7 +60,7 @@ function makeAccessible(e: LeafletEvent, label: string) {
     }
   });
   layer.on("popupclose", () => {
-    if (openedByKeyboard) el.focus();
+    if (openedByKeyboard) (el as SVGElement).focus();
     openedByKeyboard = false;
   });
 }
