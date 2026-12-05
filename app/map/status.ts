@@ -8,3 +8,6 @@ export const STATUS_STYLE: Record<StopStatus, { label: string; color: string }> 
 };
 
 export const STATUS_ORDER: StopStatus[] = ["ok", "ok_with_decal", "avoid", "unclear"];
+
+// Least to most cautious: where statuses share a spot or a stretch, the most cautious one shows.
+export const CAUTION_ORDER: StopStatus[] = ["ok", "ok_with_decal", "unclear", "avoid"];

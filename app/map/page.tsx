@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { io } from "next/cache";
 import { headers } from "next/headers";
 import { Suspense } from "react";
 import {
@@ -10,9 +11,11 @@ import {
   mapQueryString,
   type StopStatus,
 } from "@/lib/stops";
+import { fetchStreets } from "@/lib/streets";
 import MeterMap from "./MeterMap";
 import { type MapSearchParams, resolveMapQuery } from "./query";
 import { STATUS_ORDER, STATUS_STYLE } from "./status";
+import { buildStretches, type Stretch } from "./stretches";
 
 const TITLE = "Where can I stop?";
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#ffffff" };
@@ -57,6 +60,8 @@ async function MapContent({ searchParams }: { searchParams: SearchParams }) {
   }
   const { lat, lon, day, time, hasCommercialDecal: decal } = query;
 
+  await io(); // the street cache reads the clock
+  const streets = fetchStreets(lat, lon).catch(() => null);
   let meters: EvaluatedMeter[] = [];
   let problem: string | null = null;
   try {
@@ -67,6 +72,10 @@ async function MapContent({ searchParams }: { searchParams: SearchParams }) {
     problem = "Couldn't load parking data right now. Check the signs.";
   }
 
+  let stretches: Stretch[] = [];
+  const streetLines = await streets;
+  if (streetLines && meters.length) stretches = buildStretches(streetLines, meters);
+
   const counts = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<StopStatus, number>;
   for (const m of meters) counts[m.option.status]++;
 
@@ -75,7 +84,7 @@ async function MapContent({ searchParams }: { searchParams: SearchParams }) {
       <Header day={day} time={time} decal={decal} counts={counts} />
       {problem && <Banner>{problem}</Banner>}
       <div className="relative min-h-0 flex-1">
-        <MeterMap destination={{ lat, lon }} meters={meters} />
+        <MeterMap destination={{ lat, lon }} meters={meters} stretches={stretches} />
       </div>
     </>
   );
