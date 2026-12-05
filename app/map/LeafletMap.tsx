@@ -1,9 +1,9 @@
 "use client";
 
 import "leaflet/dist/leaflet.css";
-import L from "leaflet";
+import L, { type LeafletEvent } from "leaflet";
 import { CircleMarker, MapContainer, Marker, Popup, TileLayer } from "react-leaflet";
-import type { EvaluatedMeter, StopStatus } from "@/lib/stops";
+import { type EvaluatedMeter, haversineMeters, SAME_SPOT_M, type StopStatus } from "@/lib/stops";
 import { STATUS_STYLE } from "./status";
 
 export interface LeafletMapProps {
@@ -22,13 +22,82 @@ const destinationIcon = L.divIcon({
 // Drawn later = on top, so warnings stay visible over nearby OK meters.
 const DRAW_ORDER: StopStatus[] = ["unclear", "ok", "ok_with_decal", "avoid"];
 
+/** Twin meters sit at (nearly) the same spot; one marker lists them all so none is hidden. */
+function groupBySpot(meters: EvaluatedMeter[]): EvaluatedMeter[][] {
+  const groups: EvaluatedMeter[][] = [];
+  for (const m of meters) {
+    const group = groups.find((g) => haversineMeters(g[0].lat, g[0].lon, m.lat, m.lon) <= SAME_SPOT_M);
+    if (group) group.push(m);
+    else groups.push([m]);
+  }
+  return groups;
+}
+
+function topStatus(group: EvaluatedMeter[]): StopStatus {
+  return group.reduce<StopStatus>(
+    (top, m) => (DRAW_ORDER.indexOf(m.option.status) > DRAW_ORDER.indexOf(top) ? m.option.status : top),
+    group[0].option.status,
+  );
+}
+
+/** Leaflet draws markers as bare SVG paths; make them reachable by keyboard and screen readers. */
+function makeAccessible(e: LeafletEvent, label: string) {
+  const layer = e.target as L.CircleMarker;
+  const el = layer.getElement();
+  if (!el) return;
+  el.setAttribute("tabindex", "0");
+  el.setAttribute("role", "button");
+  el.setAttribute("aria-label", label);
+  el.addEventListener("keydown", (ev) => {
+    const key = (ev as KeyboardEvent).key;
+    if (key === "Enter" || key === " ") {
+      ev.preventDefault();
+      layer.openPopup();
+    }
+  });
+}
+
+function MeterDetails({ meter }: { meter: EvaluatedMeter }) {
+  const o = meter.option;
+  const style = STATUS_STYLE[o.status];
+  return (
+    <div>
+      <p className="text-base font-bold" style={{ color: style.color }}>
+        {style.label}
+      </p>
+      <p className="mt-0.5">{o.reason}</p>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <dt className="text-neutral-500">Rate</dt>
+        <dd>{o.rate ?? "—"}</dd>
+        <dt className="text-neutral-500">Time limit</dt>
+        <dd>{o.time_limit ?? "—"}</dd>
+        {o.max_stop_minutes !== undefined && (
+          <>
+            <dt className="text-neutral-500">Max stop</dt>
+            <dd>{o.max_stop_minutes} min</dd>
+          </>
+        )}
+        <dt className="text-neutral-500">Distance</dt>
+        <dd>{o.distance_m} m</dd>
+        {o.pay_by_phone && (
+          <>
+            <dt className="text-neutral-500">Pay by phone</dt>
+            <dd>{o.pay_by_phone}</dd>
+          </>
+        )}
+      </dl>
+      {o.note && <p className="mt-1.5 text-sm text-amber-800">{o.note}</p>}
+    </div>
+  );
+}
+
 export default function LeafletMap({ destination, meters }: LeafletMapProps) {
   const points: [number, number][] = [
     [destination.lat, destination.lon],
     ...meters.map((m): [number, number] => [m.lat, m.lon]),
   ];
-  const sorted = [...meters].sort(
-    (a, b) => DRAW_ORDER.indexOf(a.option.status) - DRAW_ORDER.indexOf(b.option.status),
+  const groups = groupBySpot(meters).sort(
+    (a, b) => DRAW_ORDER.indexOf(topStatus(a)) - DRAW_ORDER.indexOf(topStatus(b)),
   );
 
   return (
@@ -44,45 +113,32 @@ export default function LeafletMap({ destination, meters }: LeafletMapProps) {
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         maxZoom={19}
       />
-      {sorted.map((m) => {
-        const o = m.option;
-        const style = STATUS_STYLE[o.status];
+      {groups.map((group) => {
+        const first = group[0];
+        const status = topStatus(group);
+        const label = `${group.length > 1 ? `${group.length} meters` : "Meter"}: ${STATUS_STYLE[status].label}, ${first.option.distance_m} m away`;
         return (
           <CircleMarker
-            key={m.meter_id}
-            center={[m.lat, m.lon]}
+            key={first.meter_id}
+            center={[first.lat, first.lon]}
             radius={11}
-            pathOptions={{ color: "#fff", weight: 2.5, fillColor: style.color, fillOpacity: 0.95 }}
+            pathOptions={{ color: "#fff", weight: 2.5, fillColor: STATUS_STYLE[status].color, fillOpacity: 0.95 }}
+            eventHandlers={{ add: (e) => makeAccessible(e, label) }}
           >
             <Popup>
-              <div className="min-w-[200px] text-[15px] leading-snug text-neutral-900">
-                <p className="text-base font-bold" style={{ color: style.color }}>
-                  {style.label}
-                </p>
-                <p className="mt-0.5">{o.reason}</p>
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-                  <dt className="text-neutral-500">Rate</dt>
-                  <dd>{o.rate ?? "—"}</dd>
-                  <dt className="text-neutral-500">Time limit</dt>
-                  <dd>{o.time_limit ?? "—"}</dd>
-                  {o.max_stop_minutes !== undefined && (
-                    <>
-                      <dt className="text-neutral-500">Max stop</dt>
-                      <dd>{o.max_stop_minutes} min</dd>
-                    </>
-                  )}
-                  <dt className="text-neutral-500">Distance</dt>
-                  <dd>{o.distance_m} m</dd>
-                  {o.pay_by_phone && (
-                    <>
-                      <dt className="text-neutral-500">Pay by phone</dt>
-                      <dd>{o.pay_by_phone}</dd>
-                    </>
-                  )}
-                </dl>
-                {o.note && <p className="mt-1.5 text-sm text-amber-800">{o.note}</p>}
+              <div className="max-h-[50dvh] min-w-[200px] overflow-y-auto text-[15px] leading-snug text-neutral-900">
+                {group.length > 1 && (
+                  <p className="mb-1.5 text-sm text-neutral-500">{group.length} meters at this spot</p>
+                )}
+                <div className="divide-y divide-neutral-200">
+                  {group.map((m) => (
+                    <div key={m.meter_id} className="py-1.5 first:pt-0 last:pb-0">
+                      <MeterDetails meter={m} />
+                    </div>
+                  ))}
+                </div>
                 <a
-                  href={o.maps_link}
+                  href={first.option.maps_link}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mt-2 inline-block font-medium"

@@ -84,7 +84,7 @@ const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
 const WEEKDAYS = [0, 1, 2, 3, 4];
 const CVLZ_MAX_STOP_MINUTES = 30;
 const MAX_OPTIONS = 3;
-const SAME_SPOT_M = 5;
+export const SAME_SPOT_M = 5;
 const OFF_HOURS_NOTE = "meter hours may not apply, check the meter";
 
 /** BC has been on permanent UTC-7 since 2026-11-01, so Vancouver time is a fixed offset. */
